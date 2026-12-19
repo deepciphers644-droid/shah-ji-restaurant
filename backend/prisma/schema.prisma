@@ -1,0 +1,604 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum UserRole {
+  CUSTOMER
+  ADMIN
+  STAFF
+  RIDER
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum ProductBadge {
+  BEST_SELLER
+  POPULAR
+  NEW
+}
+
+enum OptionGroupType {
+  SINGLE
+  MULTIPLE
+}
+
+enum OrderType {
+  DELIVERY
+  PICKUP
+}
+
+enum OrderStatus {
+  ORDER_PLACED
+  CONFIRMED
+  PREPARING
+  READY_FOR_DISPATCH
+  OUT_FOR_DELIVERY
+  READY_FOR_PICKUP
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentMethodType {
+  CASH_ON_DELIVERY
+  CARD_ON_DELIVERY
+  ONLINE_TRANSFER
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_REVIEW
+  RESOLVED
+  CLOSED
+}
+
+enum RiderAvailability {
+  AVAILABLE
+  ON_DELIVERY
+  OFF_DUTY
+}
+
+enum RiderDeliveryStatus {
+  IDLE
+  ASSIGNED
+  PICKED_UP
+  EN_ROUTE
+  DELIVERED
+}
+
+
+// ==========================================
+// A. USERS & ROLES
+// ==========================================
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String?       @unique
+  phone        String        @unique
+  passwordHash String?
+  role         UserRole      @default(CUSTOMER)
+  status       AccountStatus @default(ACTIVE)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  addresses            CustomerAddress[]
+  orders               Order[]
+  orderStatusChanges   OrderStatusHistory[] @relation("StatusChangedByUser")
+  complaints           Complaint[]
+  riderProfile         Rider?
+
+  @@index([role, status])
+  @@map("users")
+}
+
+// ==========================================
+// B. RESTAURANT & BRANCHES
+// ==========================================
+
+model Restaurant {
+  id              String   @id @default(cuid())
+  name            String
+  slug            String   @unique
+  primaryCity     String?
+  country         String   @default("Pakistan")
+  phone           String?
+  whatsapp        String?
+  email           String?
+  openingHours    String?
+  taxRate         Decimal  @default(0) @db.Decimal(5, 4)
+  minimumOrderPkr Int?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  branches RestaurantBranch[]
+
+  @@map("restaurants")
+}
+
+model RestaurantBranch {
+  id                String   @id @default(cuid())
+  restaurantId      String
+  cityId            String
+  areaId            String?
+  code              String   @unique
+  name              String
+  address           String
+  latitude          Decimal  @db.Decimal(9, 6)
+  longitude         Decimal  @db.Decimal(9, 6)
+  phone             String?
+  whatsapp          String?
+  openingHours      String?
+  deliveryAvailable Boolean  @default(true)
+  pickupAvailable   Boolean  @default(true)
+  isActive          Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  restaurant    Restaurant     @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  city          City           @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  area          Area?          @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  deliveryZones DeliveryZone[]
+  orders        Order[]
+  riders        Rider[]
+
+  @@index([restaurantId, isActive])
+  @@index([cityId, isActive])
+  @@index([areaId])
+  @@map("restaurant_branches")
+}
+
+// ==========================================
+// C. CITIES, AREAS & DELIVERY ZONES
+// ==========================================
+
+model City {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String   @unique
+  latitude  Decimal  @db.Decimal(9, 6)
+  longitude Decimal  @db.Decimal(9, 6)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  areas    Area[]
+  branches RestaurantBranch[]
+
+  @@index([isActive])
+  @@map("cities")
+}
+
+model Area {
+  id        String   @id @default(cuid())
+  cityId    String
+  slug      String
+  name      String
+  latitude  Decimal  @db.Decimal(9, 6)
+  longitude Decimal  @db.Decimal(9, 6)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  city          City               @relation(fields: [cityId], references: [id], onDelete: Restrict)
+  branches      RestaurantBranch[]
+  deliveryZones DeliveryZone[]
+
+  @@unique([cityId, slug])
+  @@index([cityId, isActive])
+  @@map("areas")
+}
+
+model DeliveryZone {
+  id               String   @id @default(cuid())
+  branchId         String
+  areaId           String?
+  code             String   @unique
+  name             String
+  centerLat        Decimal  @db.Decimal(9, 6)
+  centerLng        Decimal  @db.Decimal(9, 6)
+  radiusKm         Decimal  @db.Decimal(6, 2)
+  boundaryPolygon  Json?
+  isAvailable      Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  branch  RestaurantBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  area    Area?            @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  charges DeliveryCharge[]
+  orders  Order[]
+
+  @@index([branchId, isAvailable])
+  @@index([areaId])
+  @@map("delivery_zones")
+}
+
+model DeliveryCharge {
+  id               String   @id @default(cuid())
+  deliveryZoneId   String
+  feePkr           Int
+  estimatedMinutes Int
+  minOrderPkr      Int?
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  deliveryZone DeliveryZone @relation(fields: [deliveryZoneId], references: [id], onDelete: Cascade)
+
+  @@index([deliveryZoneId, isActive])
+  @@map("delivery_charges")
+}
+
+// ==========================================
+// D. CUSTOMER ADDRESSES
+// ==========================================
+
+model CustomerAddress {
+  id          String   @id @default(cuid())
+  userId      String
+  label       String?
+  fullAddress String
+  city        String
+  area        String
+  landmark    String?
+  latitude    Decimal? @db.Decimal(9, 6)
+  longitude   Decimal? @db.Decimal(9, 6)
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isDefault])
+  @@map("customer_addresses")
+}
+
+// ==========================================
+// E. MENU CATEGORIES
+// ==========================================
+
+model Category {
+  id          String   @id @default(cuid())
+  slug        String   @unique
+  name        String
+  description String?
+  imageUrl    String?
+  imageLabel  String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products Product[]
+
+  @@index([isActive, sortOrder])
+  @@map("categories")
+}
+
+// ==========================================
+// F & G. PRODUCTS & OPTION GROUPS / CHOICES
+// ==========================================
+
+model Product {
+  id                 String        @id @default(cuid())
+  categoryId         String
+  slug               String        @unique
+  name               String
+  description        String?
+  basePricePkr       Int
+  discountPricePkr   Int?
+  imageUrl           String?
+  cloudinaryPublicId String?
+  isAvailable        Boolean       @default(true)
+  badge              ProductBadge?
+  sortOrder          Int           @default(0)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  category     Category             @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  optionGroups ProductOptionGroup[]
+  orderItems   OrderItem[]
+
+  @@index([categoryId, isAvailable, sortOrder])
+  @@map("products")
+}
+
+model ProductOptionGroup {
+  id        String          @id @default(cuid())
+  productId String
+  code      String
+  name      String
+  type      OptionGroupType @default(SINGLE)
+  required  Boolean         @default(false)
+  sortOrder Int             @default(0)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  product Product               @relation(fields: [productId], references: [id], onDelete: Cascade)
+  choices ProductOptionChoice[]
+
+  @@unique([productId, code])
+  @@index([productId, sortOrder])
+  @@map("product_option_groups")
+}
+
+model ProductOptionChoice {
+  id            String   @id @default(cuid())
+  optionGroupId String
+  code          String
+  name          String
+  priceDeltaPkr Int      @default(0)
+  isAvailable   Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  optionGroup ProductOptionGroup @relation(fields: [optionGroupId], references: [id], onDelete: Cascade)
+
+  @@unique([optionGroupId, code])
+  @@index([optionGroupId, sortOrder])
+  @@map("product_option_choices")
+}
+
+// ==========================================
+// H, I, J & K. ORDERS, ITEMS, PAYMENTS, HISTORY
+// ==========================================
+
+model Order {
+  id             String            @id @default(cuid())
+  orderNumber    String            @unique
+  customerId     String?
+  branchId       String
+  deliveryZoneId String?
+  orderType      OrderType
+  status         OrderStatus       @default(ORDER_PLACED)
+  paymentMethod  PaymentMethodType
+  paymentStatus  PaymentStatus     @default(PENDING)
+
+  // Customer & delivery snapshot at time of order
+  customerName     String
+  customerPhone    String
+  customerEmail    String?
+  deliveryAddress  String?
+  deliveryArea     String?
+  deliveryCity     String?
+  deliveryLandmark String?
+  deliveryLat      Decimal? @db.Decimal(9, 6)
+  deliveryLng      Decimal? @db.Decimal(9, 6)
+
+  // Integer PKR totals (exact decimal tax rate)
+  subtotalPkr      Int
+  deliveryFeePkr   Int      @default(0)
+  taxAmountPkr     Int      @default(0)
+  taxRate          Decimal  @default(0) @db.Decimal(5, 4)
+  totalPkr         Int
+  customerNotes    String?
+  estimatedMinutes Int?
+  riderAcceptedAt  DateTime?
+  pickedUpAt       DateTime?
+  deliveredAt      DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  customer        User?                @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  branch          RestaurantBranch     @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  deliveryZone    DeliveryZone?        @relation(fields: [deliveryZoneId], references: [id], onDelete: SetNull)
+  items           OrderItem[]
+  payment         Payment?
+  statusHistory   OrderStatusHistory[]
+  complaints      Complaint[]
+  riderAssignment RiderAssignment?
+  riderLocations  RiderLocation[]
+
+  @@index([customerId, createdAt])
+  @@index([branchId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([customerPhone])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                      String   @id @default(cuid())
+  orderId                 String
+  productId               String?
+  productNameSnapshot     String
+  quantity                Int
+  unitPricePkrSnapshot    Int
+  selectedOptionsSnapshot Json
+  specialInstructions     String?
+  itemTotalPkr            Int
+  createdAt               DateTime @default(now())
+
+  order   Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model Payment {
+  id                   String            @id @default(cuid())
+  orderId              String            @unique
+  method               PaymentMethodType
+  status               PaymentStatus     @default(PENDING)
+  amountPkr            Int
+  transactionReference String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@map("payments")
+}
+
+model OrderStatusHistory {
+  id              String       @id @default(cuid())
+  orderId         String
+  previousStatus  OrderStatus?
+  newStatus       OrderStatus
+  changedByUserId String?
+  note            String?
+  changedAt       DateTime     @default(now())
+
+  order         Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  changedByUser User? @relation("StatusChangedByUser", fields: [changedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([orderId, changedAt])
+  @@map("order_status_history")
+}
+
+// ==========================================
+// L. CUSTOMER COMPLAINTS
+// ==========================================
+
+model Complaint {
+  id             String          @id @default(cuid())
+  referenceCode  String          @unique
+  userId         String?
+  orderId        String?
+  orderNumberRef String?
+  customerName   String
+  customerPhone  String
+  category       String?
+  details        String
+  status         ComplaintStatus @default(OPEN)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  user  User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([orderId])
+  @@index([customerPhone])
+  @@map("complaints")
+}
+
+// ==========================================
+// M. RIDERS, ASSIGNMENTS & LIVE GPS LOCATIONS
+// ==========================================
+
+model Rider {
+  id             String              @id @default(cuid())
+  userId         String?             @unique
+  branchId       String?
+  name           String
+  phone          String              @unique
+  email          String?             @unique
+  vehicleLabel   String
+  availability   RiderAvailability   @default(AVAILABLE)
+  deliveryStatus RiderDeliveryStatus @default(IDLE)
+  lastKnownLat   Decimal?            @db.Decimal(9, 6)
+  lastKnownLng   Decimal?            @db.Decimal(9, 6)
+  lastLocationAt DateTime?
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  user        User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  branch      RestaurantBranch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  assignments RiderAssignment[]
+  locations   RiderLocation[]
+
+  @@index([availability, isActive])
+  @@index([branchId])
+  @@map("riders")
+}
+
+model RiderAssignment {
+  id           String              @id @default(cuid())
+  orderId      String              @unique
+  riderId      String
+  status       RiderDeliveryStatus @default(ASSIGNED)
+  assignedAt   DateTime            @default(now())
+  acceptedAt   DateTime?
+  pickedUpAt   DateTime?
+  deliveredAt  DateTime?
+  etaMinutes   Int?
+  distanceKm   Decimal?            @db.Decimal(6, 2)
+  notes        String?
+  updatedAt    DateTime            @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  rider Rider @relation(fields: [riderId], references: [id], onDelete: Cascade)
+
+  @@index([riderId, status])
+  @@map("rider_assignments")
+}
+
+model RiderLocation {
+  id         String   @id @default(cuid())
+  riderId    String
+  orderId    String?
+  latitude   Decimal  @db.Decimal(9, 6)
+  longitude  Decimal  @db.Decimal(9, 6)
+  accuracyM  Decimal? @db.Decimal(8, 2)
+  heading    Decimal? @db.Decimal(6, 2)
+  speedMps   Decimal? @db.Decimal(6, 2)
+  recordedAt DateTime @default(now())
+
+  rider Rider  @relation(fields: [riderId], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  @@index([riderId, recordedAt])
+  @@index([orderId, recordedAt])
+  @@map("rider_locations")
+}
+
+// ==========================================
+// N. PROMOTIONS & WEBSITE CONTENT
+// ==========================================
+
+model Promotion {
+  id               String   @id @default(cuid())
+  kind             String
+  title            String
+  subtitle         String
+  badgeText        String
+  discountLabel    String
+  pricePkr         Int?
+  originalPricePkr Int?
+  imageUrl         String
+  placementLabel   String
+  ctaLabel         String
+  isActive         Boolean  @default(true)
+  sortOrder        Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([isActive, sortOrder])
+  @@map("promotions")
+}
+
+model WebsiteContent {
+  id           String   @id @default("default")
+  heroBanners  Json
+  promoBanners Json
+  contact      Json
+  updatedAt    DateTime @updatedAt
+
+  @@map("website_content")
+}
+

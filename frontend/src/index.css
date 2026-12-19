@@ -1,0 +1,522 @@
+@import "tailwindcss";
+
+@font-face {
+  font-family: "DM Sans";
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url("/fonts/dm-sans-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Bebas Neue";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/bebas-neue-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Lilita One";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/lilita-one-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Caveat Brush";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/caveat-brush-latin.woff2") format("woff2");
+}
+
+/*
+ * PLACEHOLDER BRAND TOKENS FOR "SHA G"
+ * These colors, fonts, radii, and shadows are placeholders until the real logo
+ * and brand guidelines arrive. Editing these CSS variables re-themes the whole site.
+ */
+:root {
+  /* Colors */
+  --color-ink: #1c1917;
+  --color-body: #44403c;
+  --color-muted: #78716c;
+  --color-primary: #d62828;
+  --color-primary-dark: #a91d1d;
+  --color-primary-soft: #fdecec;
+  --color-cream: #fff8ee;
+  --color-surface: #ffffff;
+  --color-border: #eadfcf;
+  --color-success: #1f9d55;
+  --color-warning: #f4b400;
+  --color-danger: #b42318;
+  --color-on-primary: #ffffff;
+
+  /* Typography */
+  --font-display: "Bebas Neue", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-fun: "Lilita One", "Bebas Neue", Impact, sans-serif;
+  --font-script: "Caveat Brush", "Segoe Script", cursive;
+
+  /* Radii */
+  --radius-pill: 999px;
+  --radius-card: 16px;
+  --radius-input: 12px;
+  --radius-modal: 24px;
+
+  /* Spacing & Layout */
+  --container-max: 1200px;
+  --section-pad-mobile: 48px;
+  --section-pad-desktop: 80px;
+  --header-height-mobile: 64px;
+  --header-height-desktop: 80px;
+
+  /* Shadows */
+  --shadow-card: 0 4px 16px rgba(28, 25, 23, 0.08);
+  --shadow-card-hover: 0 8px 24px rgba(28, 25, 23, 0.14);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 220ms;
+}
+
+@theme {
+  --color-ink: var(--color-ink);
+  --color-body: var(--color-body);
+  --color-muted: var(--color-muted);
+  --color-primary: var(--color-primary);
+  --color-primary-dark: var(--color-primary-dark);
+  --color-primary-soft: var(--color-primary-soft);
+  --color-cream: var(--color-cream);
+  --color-surface: var(--color-surface);
+  --color-border: var(--color-border);
+  --color-success: var(--color-success);
+  --color-warning: var(--color-warning);
+  --color-danger: var(--color-danger);
+  --color-on-primary: var(--color-on-primary);
+
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-fun: var(--font-fun);
+  --font-script: var(--font-script);
+
+  --radius-pill: var(--radius-pill);
+  --radius-card: var(--radius-card);
+  --radius-input: var(--radius-input);
+  --radius-modal: var(--radius-modal);
+
+  --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover);
+
+  --container-container: var(--container-max);
+  --ease-brand: var(--ease-out);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 1.6;
+    background-color: var(--color-cream);
+    color: var(--color-body);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-cream);
+    color: var(--color-body);
+    line-height: 1.6;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    color: var(--color-ink);
+    text-transform: uppercase;
+    letter-spacing: 0.015em;
+    line-height: 1.2;
+    text-wrap: balance;
+  }
+
+  h1 {
+    font-size: 2.5rem; /* 40px mobile */
+  }
+
+  h2 {
+    font-size: 1.875rem; /* 30px mobile */
+  }
+
+  h3 {
+    font-size: 1.375rem; /* 22px mobile */
+  }
+
+  @media (min-width: 768px) {
+    h1 {
+      font-size: 4rem; /* 64px desktop */
+    }
+
+    h2 {
+      font-size: 2.75rem; /* 44px desktop */
+    }
+
+    h3 {
+      font-size: 1.75rem; /* 28px desktop */
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Grey shimmer placeholder for cards and product images */
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background-color: #e5e7eb;
+  background-image: linear-gradient(
+    90deg,
+    #e5e7eb 0%,
+    #f3f4f6 40%,
+    #e5e7eb 80%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.35s ease-in-out infinite;
+}
+
+/* Subtle cream tile pattern for ImagePlaceholder using design tokens only */
+.bg-placeholder-pattern {
+  background-color: var(--color-cream);
+  background-image:
+    radial-gradient(var(--color-border) 1px, transparent 1px),
+    radial-gradient(var(--color-border) 1px, var(--color-cream) 1px);
+  background-size: 20px 20px;
+  background-position: 0 0, 10px 10px;
+}
+
+@keyframes drawer-slide-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawer-slide-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes drawer-slide-bottom {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+@keyframes modal-fade-scale {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes cart-badge-bump {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.28);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cart-row-highlight {
+  0% {
+    background-color: var(--color-primary-soft);
+  }
+  70% {
+    background-color: var(--color-primary-soft);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes cart-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes drawer-backdrop-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cart-qty-bump {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* SectionBanner decorative image hover zoom (preserves mirror via CSS variables) */
+.section-banner-img {
+  --sb-mirror: 1;
+  --sb-rotate: -8deg;
+  --sb-scale: 1;
+  --sb-lift: 0px;
+  transform: translateY(var(--sb-lift)) rotate(var(--sb-rotate)) scaleX(var(--sb-mirror)) scale(var(--sb-scale));
+  filter: drop-shadow(0 10px 18px rgba(28, 25, 23, 0.16));
+  transition: transform 300ms ease-out, filter 300ms ease-out;
+}
+
+.section-banner-img--left {
+  --sb-mirror: 1;
+  --sb-rotate: -8deg;
+}
+
+.section-banner-img--right {
+  --sb-mirror: -1;
+  --sb-rotate: 8deg;
+}
+
+.section-banner-img--no-mirror {
+  --sb-mirror: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .section-banner-img--left:hover {
+    --sb-rotate: -3deg;
+    --sb-scale: 1.12;
+    --sb-lift: -6px;
+    filter: drop-shadow(0 16px 24px rgba(28, 25, 23, 0.24));
+  }
+
+  .section-banner-img--right:hover {
+    --sb-rotate: 3deg;
+    --sb-scale: 1.12;
+    --sb-lift: -6px;
+    filter: drop-shadow(0 16px 24px rgba(28, 25, 23, 0.24));
+  }
+}
+
+@media (hover: none), (pointer: coarse) {
+  .section-banner-img:active {
+    --sb-scale: 1.05;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .section-banner-img,
+  .section-banner-img--left:hover,
+  .section-banner-img--right:hover,
+  .section-banner-img:active {
+    --sb-scale: 1;
+    --sb-lift: 0px;
+  }
+
+  .section-banner-img--left:hover {
+    --sb-rotate: -8deg;
+  }
+
+  .section-banner-img--right:hover {
+    --sb-rotate: 8deg;
+  }
+
+  .order-check-circle,
+  .order-check-mark {
+    stroke-dashoffset: 0 !important;
+  }
+
+  .order-check-pop,
+  .order-sparkle-pop,
+  .order-card-fade-up,
+  .skeleton-shimmer {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+@keyframes order-check-circle {
+  from {
+    stroke-dashoffset: 164;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes order-check-mark {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes order-check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes order-sparkle-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4) translateY(8px) rotate(-12deg);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.15) translateY(-3px) rotate(6deg);
+  }
+  100% {
+    opacity: 0.92;
+    transform: scale(1) translateY(0) rotate(0deg);
+  }
+}
+
+@keyframes order-card-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.order-check-circle {
+  stroke-dasharray: 164;
+  stroke-dashoffset: 164;
+  animation: order-check-circle 520ms var(--ease-out) forwards;
+}
+
+.order-check-mark {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: order-check-mark 340ms var(--ease-out) 280ms forwards;
+}
+
+.order-check-pop {
+  animation: order-check-pop 460ms var(--ease-out) both;
+}
+
+.order-sparkle-pop {
+  animation: order-sparkle-pop 850ms var(--ease-out) both;
+}
+
+.order-card-fade-up {
+  animation: order-card-fade-up 380ms var(--ease-out) both;
+}
+
+@media print {
+  header,
+  footer,
+  .print-hidden {
+    display: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .print-card {
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: 1px solid #d4d4d4 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .print-card * {
+    color: #000000 !important;
+    box-shadow: none !important;
+  }
+
+  .print-surface-plain {
+    background: #ffffff !important;
+    border-color: #d4d4d4 !important;
+  }
+}

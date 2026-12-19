@@ -1,0 +1,6 @@
+{
+  "name": "Sha G — Lahore Fast Food & Online Ordering",
+  "description": "Online ordering and menu storefront for Sha G restaurant in Lahore, Pakistan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

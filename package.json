@@ -1,0 +1,21 @@
+{
+  "name": "sha-g",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "ensure:deps": "([ -x frontend/node_modules/.bin/vite ] || npm --prefix frontend install --no-audit --no-fund) && ([ -x backend/node_modules/.bin/tsx ] || npm --prefix backend install --no-audit --no-fund) && ([ -f backend/node_modules/.prisma/client/schema.prisma ] || npm --prefix backend run db:generate)",
+    "postinstall": "npm run ensure:deps",
+    "predev": "npm run ensure:deps",
+    "dev": "PORT=4000 NODE_ENV=development npm --prefix backend run dev & BACK_PID=$!; trap 'kill $BACK_PID 2>/dev/null || true' EXIT INT TERM; npm --prefix frontend run dev -- --port=3000 --host=0.0.0.0",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "prebuild": "npm run ensure:deps",
+    "build": "npm run build:frontend && npm run build:backend",
+    "build:frontend": "npm --prefix frontend run build",
+    "build:backend": "npm --prefix backend run build",
+    "start": "npm --prefix backend run start",
+    "lint": "npm --prefix frontend run lint && npm --prefix backend run lint",
+    "install:all": "npm --prefix frontend install --no-audit --no-fund && npm --prefix backend install --no-audit --no-fund && npm --prefix backend run db:generate"
+  }
+}

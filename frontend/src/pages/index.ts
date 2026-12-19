@@ -1,0 +1,13 @@
+export { AboutPage } from './AboutPage';
+export { CartPage } from './CartPage';
+export { CheckoutPage } from './CheckoutPage';
+export { ContactPage } from './ContactPage';
+export { FaqsPage } from './FaqsPage';
+export { LocationPage } from './LocationPage';
+export { MenuPage } from './MenuPage';
+export { NotFoundPage } from './NotFoundPage';
+export { OrderConfirmedPage } from './OrderConfirmedPage';
+export { PlaceholderPage } from './PlaceholderPage';
+export { ProductDetailPage } from './ProductDetailPage';
+export { SearchPage } from './SearchPage';
+export { TrackOrderPage } from './TrackOrderPage';
