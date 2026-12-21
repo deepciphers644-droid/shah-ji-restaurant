@@ -1,17 +1,32 @@
 import { randomUUID } from 'node:crypto';
-import { Router } from 'express';
 import {
-  assignRiderToOrder,
+  OrderStatus,
+  OrderType,
+  PaymentMethodType,
+  PaymentStatus,
+  Prisma,
+  RiderAvailability,
+  RiderDeliveryStatus,
+} from '@prisma/client';
+import { Router, type NextFunction } from 'express';
+import { prisma } from '../config/prisma.ts';
+import type {
+  AdminOrderStatus,
+  AdminPaymentMethod,
+  AdminPaymentStatus,
+  AdminRiderAvailability,
+  AdminRiderDeliveryStatus,
+} from '../db/seed-data/types/admin.ts';
+import {
+  type StoredOrder,
+  type StoredRider,
   computeLiveReports,
   createOrUpdateStaffMember,
   createRiderRecord,
   deleteRiderRecord,
-  findOrderById,
   getStore,
   persistStore,
   toStaffMemberView,
-  unassignRiderFromOrder,
-  updateOrderStatus,
   updateRiderRecord,
 } from '../db/store.ts';
 import { requireAuth, requireRole } from '../middleware/auth.ts';
@@ -43,77 +58,775 @@ const adminRoutes = Router();
 adminRoutes.use(requireAuth, requireRole(['ADMIN', 'STAFF']));
 
 // ==========================================
-// ORDERS
+// ORDERS — PRISMA HELPERS & MAPPERS
 // ==========================================
 
-adminRoutes.get('/orders', (_req, res) => {
-  res.json({ success: true, data: getStore().orders });
-});
+const ACTIVE_ASSIGNMENT_STATUSES: RiderDeliveryStatus[] = [
+  RiderDeliveryStatus.ASSIGNED,
+  RiderDeliveryStatus.PICKED_UP,
+  RiderDeliveryStatus.EN_ROUTE,
+];
 
-adminRoutes.get('/orders/:id', (req, res, next) => {
-  const order = findOrderById(req.params.id);
-  if (!order) {
-    next(ApiError.notFound('Order not found.', 'ORDER_NOT_FOUND'));
-    return;
+const ACTIVE_ORDER_EXCLUSIONS: OrderStatus[] = [
+  OrderStatus.DELIVERED,
+  OrderStatus.CANCELLED,
+];
+
+const RIDER_WITH_ASSIGNMENTS_INCLUDE = {
+  branch: {
+    select: { id: true, name: true },
+  },
+  assignments: {
+    where: {
+      status: { in: ACTIVE_ASSIGNMENT_STATUSES },
+      order: {
+        status: { notIn: ACTIVE_ORDER_EXCLUSIONS },
+      },
+    },
+    include: {
+      order: {
+        select: {
+          id: true,
+          orderNumber: true,
+          status: true,
+          deliveryArea: true,
+          deliveryAddress: true,
+          deliveryLat: true,
+          deliveryLng: true,
+        },
+      },
+    },
+    orderBy: { assignedAt: 'asc' },
+  },
+} satisfies Prisma.RiderInclude;
+
+const ORDER_INCLUDE = {
+  customer: {
+    select: { id: true, name: true, email: true, phone: true },
+  },
+  branch: {
+    select: { id: true, name: true, latitude: true, longitude: true },
+  },
+  items: {
+    orderBy: { createdAt: 'asc' },
+  },
+  payment: true,
+  statusHistory: {
+    orderBy: { changedAt: 'asc' },
+    include: {
+      changedByUser: {
+        select: { id: true, name: true },
+      },
+    },
+  },
+  riderAssignment: {
+    include: {
+      rider: {
+        include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+      },
+    },
+  },
+} satisfies Prisma.OrderInclude;
+
+type OrderWithRelations = Prisma.OrderGetPayload<{ include: typeof ORDER_INCLUDE }>;
+type RiderWithAssignments = Prisma.RiderGetPayload<{
+  include: typeof RIDER_WITH_ASSIGNMENTS_INCLUDE;
+}>;
+
+const PRISMA_TO_ADMIN_ORDER_STATUS: Record<OrderStatus, AdminOrderStatus> = {
+  [OrderStatus.ORDER_PLACED]: 'New',
+  [OrderStatus.CONFIRMED]: 'Confirmed',
+  [OrderStatus.PREPARING]: 'Preparing',
+  [OrderStatus.READY_FOR_DISPATCH]: 'Ready for Pickup',
+  [OrderStatus.READY_FOR_PICKUP]: 'Ready for Pickup',
+  [OrderStatus.OUT_FOR_DELIVERY]: 'Out for Delivery',
+  [OrderStatus.DELIVERED]: 'Completed',
+  [OrderStatus.CANCELLED]: 'Cancelled',
+};
+
+const PRISMA_TO_ADMIN_PAYMENT_METHOD: Record<PaymentMethodType, AdminPaymentMethod> = {
+  [PaymentMethodType.CASH_ON_DELIVERY]: 'Cash on Delivery',
+  [PaymentMethodType.CARD_ON_DELIVERY]: 'Card on Delivery',
+  [PaymentMethodType.ONLINE_TRANSFER]: 'Online Transfer',
+};
+
+const PRISMA_TO_ADMIN_PAYMENT_STATUS: Record<PaymentStatus, AdminPaymentStatus> = {
+  [PaymentStatus.PENDING]: 'Pending',
+  [PaymentStatus.PAID]: 'Paid',
+  [PaymentStatus.REFUNDED]: 'Refunded',
+  // AdminPaymentStatus only supports Pending | Paid | Refunded
+  [PaymentStatus.FAILED]: 'Pending',
+};
+
+const PRISMA_TO_ADMIN_RIDER_AVAILABILITY: Record<RiderAvailability, AdminRiderAvailability> = {
+  [RiderAvailability.AVAILABLE]: 'Available',
+  [RiderAvailability.ON_DELIVERY]: 'On Delivery',
+  [RiderAvailability.OFF_DUTY]: 'Off Duty',
+};
+
+const PRISMA_TO_ADMIN_RIDER_DELIVERY_STATUS: Record<
+  RiderDeliveryStatus,
+  AdminRiderDeliveryStatus
+> = {
+  [RiderDeliveryStatus.IDLE]: 'Idle',
+  [RiderDeliveryStatus.ASSIGNED]: 'Assigned',
+  [RiderDeliveryStatus.PICKED_UP]: 'Picked Up',
+  [RiderDeliveryStatus.EN_ROUTE]: 'En Route',
+  [RiderDeliveryStatus.DELIVERED]: 'Delivered',
+};
+
+function mapAdminStatusToPrisma(status: AdminOrderStatus, orderType: OrderType): OrderStatus {
+  switch (status) {
+    case 'New':
+      return OrderStatus.ORDER_PLACED;
+    case 'Confirmed':
+      return OrderStatus.CONFIRMED;
+    case 'Preparing':
+      return OrderStatus.PREPARING;
+    case 'Ready for Pickup':
+      return orderType === OrderType.DELIVERY
+        ? OrderStatus.READY_FOR_DISPATCH
+        : OrderStatus.READY_FOR_PICKUP;
+    case 'Out for Delivery':
+      return OrderStatus.OUT_FOR_DELIVERY;
+    case 'Completed':
+      return OrderStatus.DELIVERED;
+    case 'Cancelled':
+      return OrderStatus.CANCELLED;
   }
-  res.json({ success: true, data: order });
-});
+}
 
-adminRoutes.patch('/orders/:id/status', (req, res, next) => {
-  const parsed = updateOrderStatusSchema.safeParse(req.body);
-  if (!parsed.success) {
-    next(ApiError.badRequest(parsed.error.issues[0]?.message ?? 'Invalid status update.', 'VALIDATION_ERROR'));
-    return;
+function decimalToNumber(
+  value: { toNumber(): number } | number | null | undefined,
+): number | undefined {
+  if (value === null || value === undefined) return undefined;
+  return typeof value === 'number' ? value : value.toNumber();
+}
+
+function formatTimeLabel(date: Date): string {
+  return date.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+}
+
+function formatDateTimeLabel(date: Date): string {
+  const datePart = date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+  });
+  return `${datePart} · ${formatTimeLabel(date)}`;
+}
+
+function resolveDateBucket(date: Date): StoredOrder['dateBucket'] {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.floor((startOfToday - startOfDate) / (24 * 60 * 60 * 1000));
+
+  if (diffDays <= 0) return 'today';
+  if (diffDays === 1) return 'yesterday';
+  if (diffDays < 7) return '7d';
+  return '30d';
+}
+
+function extractOptionsSummary(snapshot: Prisma.JsonValue): string | undefined {
+  if (snapshot === null || snapshot === undefined) return undefined;
+  if (typeof snapshot === 'string') {
+    const trimmed = snapshot.trim();
+    return trimmed || undefined;
   }
-
-  const order = updateOrderStatus(
-    req.params.id,
-    parsed.data.status,
-    parsed.data.note,
-    req.auth!.name,
-  );
-  if (!order) {
-    next(ApiError.notFound('Order not found.', 'ORDER_NOT_FOUND'));
-    return;
+  if (Array.isArray(snapshot)) {
+    const parts: string[] = [];
+    for (const entry of snapshot) {
+      if (typeof entry === 'string' && entry.trim()) {
+        parts.push(entry.trim());
+      } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        const record = entry as Record<string, unknown>;
+        const label =
+          typeof record.optionName === 'string'
+            ? record.optionName
+            : typeof record.choiceName === 'string'
+              ? record.choiceName
+              : typeof record.name === 'string'
+                ? record.name
+                : typeof record.label === 'string'
+                  ? record.label
+                  : undefined;
+        if (label?.trim()) {
+          parts.push(label.trim());
+        }
+      }
+    }
+    return parts.length > 0 ? parts.join(', ') : undefined;
   }
+  if (typeof snapshot === 'object') {
+    const record = snapshot as Record<string, unknown>;
+    if (typeof record.summary === 'string' && record.summary.trim()) {
+      return record.summary.trim();
+    }
+    const values: string[] = [];
+    for (const val of Object.values(record)) {
+      if (typeof val === 'string' && val.trim()) {
+        values.push(val.trim());
+      } else if (Array.isArray(val)) {
+        const nested = val
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim());
+        values.push(...nested);
+      }
+    }
+    return values.length > 0 ? values.join(', ') : undefined;
+  }
+  return undefined;
+}
 
-  if (parsed.data.status === 'Completed' && order.assignedRiderId) {
-    const rider = getStore().riders.find((r) => r.id === order.assignedRiderId);
-    if (rider) {
-      emitDeliveryCompleted(order, rider);
-      res.json({ success: true, data: order });
+function mapPrismaRiderToStoredRider(rider: RiderWithAssignments): StoredRider {
+  const activeOrder = rider.assignments[0]?.order;
+  const activeLat = decimalToNumber(activeOrder?.deliveryLat) ?? decimalToNumber(rider.lastKnownLat);
+  const activeLng = decimalToNumber(activeOrder?.deliveryLng) ?? decimalToNumber(rider.lastKnownLng);
+
+  return {
+    id: rider.id,
+    name: rider.name,
+    phone: rider.phone,
+    email: rider.email ?? undefined,
+    vehicleLabel: rider.vehicleLabel,
+    branchId: rider.branchId ?? undefined,
+    branchName: rider.branch?.name ?? '',
+    availability: PRISMA_TO_ADMIN_RIDER_AVAILABILITY[rider.availability],
+    deliveryStatus: PRISMA_TO_ADMIN_RIDER_DELIVERY_STATUS[rider.deliveryStatus],
+    assignedOrderNumbers: rider.assignments.map((a) => a.order.orderNumber),
+    activeDeliveryArea: activeOrder?.deliveryArea ?? undefined,
+    activeDestinationAddress: activeOrder?.deliveryAddress ?? undefined,
+    activeLat,
+    activeLng,
+    lastKnownLat: decimalToNumber(rider.lastKnownLat),
+    lastKnownLng: decimalToNumber(rider.lastKnownLng),
+    lastLocationAt: rider.lastLocationAt?.toISOString(),
+  };
+}
+
+function mapPrismaOrderToStoredOrder(order: OrderWithRelations): StoredOrder {
+  const assignment = order.riderAssignment;
+  const rider = assignment?.rider;
+  const effectivePaymentStatus = order.payment?.status ?? order.paymentStatus;
+  const effectivePaymentMethod = order.payment?.method ?? order.paymentMethod;
+  const customerEmail = order.customerEmail ?? order.customer?.email ?? undefined;
+
+  return {
+    id: order.id,
+    orderNumber: order.orderNumber,
+    customerName: order.customerName,
+    customerPhone: order.customerPhone,
+    customerEmail: customerEmail || undefined,
+    items: order.items.map((item) => ({
+      id: item.id,
+      productName: item.productNameSnapshot,
+      quantity: item.quantity,
+      unitPricePkr: item.unitPricePkrSnapshot,
+      optionsSummary: extractOptionsSummary(item.selectedOptionsSnapshot),
+    })),
+    orderType: order.orderType === OrderType.PICKUP ? 'Pickup' : 'Delivery',
+    subtotalPkr: order.subtotalPkr,
+    deliveryFeePkr: order.deliveryFeePkr,
+    totalPkr: order.totalPkr,
+    paymentMethod: PRISMA_TO_ADMIN_PAYMENT_METHOD[effectivePaymentMethod],
+    paymentStatus: PRISMA_TO_ADMIN_PAYMENT_STATUS[effectivePaymentStatus],
+    deliveryAddress: order.deliveryAddress ?? undefined,
+    branchId: order.branchId,
+    branchName: order.branch?.name ?? undefined,
+    deliveryZoneId: order.deliveryZoneId ?? undefined,
+    deliveryArea: order.deliveryArea ?? undefined,
+    deliveryCity: order.deliveryCity ?? undefined,
+    pickupLat: decimalToNumber(order.branch?.latitude),
+    pickupLng: decimalToNumber(order.branch?.longitude),
+    deliveryLat: decimalToNumber(order.deliveryLat),
+    deliveryLng: decimalToNumber(order.deliveryLng),
+    customerInstructions: order.customerNotes ?? undefined,
+    assignedRiderId: rider?.id,
+    assignedRiderName: rider?.name,
+    assignedRiderPhone: rider?.phone,
+    riderDeliveryStatus: assignment
+      ? PRISMA_TO_ADMIN_RIDER_DELIVERY_STATUS[assignment.status]
+      : undefined,
+    riderLastLat: decimalToNumber(rider?.lastKnownLat),
+    riderLastLng: decimalToNumber(rider?.lastKnownLng),
+    riderLastLocationAt: rider?.lastLocationAt?.toISOString(),
+    etaMinutes: assignment?.etaMinutes ?? order.estimatedMinutes ?? undefined,
+    distanceKm: decimalToNumber(assignment?.distanceKm),
+    riderAcceptedAt: (assignment?.acceptedAt ?? order.riderAcceptedAt)?.toISOString(),
+    pickedUpAt: (assignment?.pickedUpAt ?? order.pickedUpAt)?.toISOString(),
+    deliveredAt: (assignment?.deliveredAt ?? order.deliveredAt)?.toISOString(),
+    status: PRISMA_TO_ADMIN_ORDER_STATUS[order.status],
+    dateBucket: resolveDateBucket(order.createdAt),
+    dateLabel: formatDateTimeLabel(order.createdAt),
+    timeline: order.statusHistory.map((entry) => ({
+      id: entry.id,
+      status: PRISMA_TO_ADMIN_ORDER_STATUS[entry.newStatus],
+      timestamp: formatTimeLabel(entry.changedAt),
+      note:
+        entry.note?.trim() ||
+        `Status updated to ${PRISMA_TO_ADMIN_ORDER_STATUS[entry.newStatus]}${
+          entry.changedByUser?.name ? ` by ${entry.changedByUser.name}` : ''
+        }.`,
+    })),
+    createdAt: order.createdAt.toISOString(),
+    updatedAt: order.updatedAt.toISOString(),
+    source: 'customer_checkout',
+  };
+}
+
+function handlePrismaOrderError(err: unknown, next: NextFunction): void {
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2025') {
+      next(ApiError.notFound('Order or rider not found.', 'NOT_FOUND'));
+      return;
+    }
+    if (err.code === 'P2002') {
+      next(ApiError.conflict('Duplicate assignment or conflicting database record.', 'CONFLICT'));
+      return;
+    }
+    if (err.code === 'P2003') {
+      next(ApiError.badRequest('Invalid related record reference.', 'INVALID_REFERENCE'));
+      return;
+    }
+    if (err.code === 'P1001' || err.code === 'P1002') {
+      next(
+        new ApiError(
+          503,
+          'Database is currently unavailable. Please try again later.',
+          'DATABASE_UNAVAILABLE',
+        ),
+      );
       return;
     }
   }
+  if (err instanceof Prisma.PrismaClientInitializationError) {
+    next(
+      new ApiError(
+        503,
+        'Database is currently unavailable. Please try again later.',
+        'DATABASE_UNAVAILABLE',
+      ),
+    );
+    return;
+  }
+  next(err);
+}
 
-  emitOrderUpdated(order);
-  res.json({ success: true, data: order });
+async function resolveActorUserId(
+  tx: Prisma.TransactionClient,
+  authUserId: string | undefined,
+): Promise<string | null> {
+  if (!authUserId) return null;
+  // Auth is still backed by the JSON store, so only link changedByUserId when the user exists in PostgreSQL.
+  const existingUser = await tx.user.findUnique({
+    where: { id: authUserId },
+    select: { id: true },
+  });
+  return existingUser?.id ?? null;
+}
+
+async function countRemainingActiveAssignments(
+  tx: Prisma.TransactionClient,
+  riderId: string,
+  excludeOrderId: string,
+): Promise<number> {
+  return tx.riderAssignment.count({
+    where: {
+      riderId,
+      orderId: { not: excludeOrderId },
+      status: { in: ACTIVE_ASSIGNMENT_STATUSES },
+      order: {
+        status: { notIn: ACTIVE_ORDER_EXCLUSIONS },
+      },
+    },
+  });
+}
+
+// ==========================================
+// ORDERS (PRISMA / POSTGRESQL)
+// ==========================================
+
+adminRoutes.get('/orders', async (_req, res, next) => {
+  try {
+    const orders = await prisma.order.findMany({
+      include: ORDER_INCLUDE,
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json({
+      success: true,
+      data: orders.map(mapPrismaOrderToStoredOrder),
+    });
+  } catch (err) {
+    handlePrismaOrderError(err, next);
+  }
 });
 
-adminRoutes.post('/orders/:id/assign-rider', (req, res, next) => {
+adminRoutes.get('/orders/:id', async (req, res, next) => {
+  try {
+    const order = await prisma.order.findUnique({
+      where: { id: req.params.id },
+      include: ORDER_INCLUDE,
+    });
+    if (!order) {
+      next(ApiError.notFound('Order not found.', 'ORDER_NOT_FOUND'));
+      return;
+    }
+    res.json({
+      success: true,
+      data: mapPrismaOrderToStoredOrder(order),
+    });
+  } catch (err) {
+    handlePrismaOrderError(err, next);
+  }
+});
+
+adminRoutes.patch('/orders/:id/status', async (req, res, next) => {
+  const parsed = updateOrderStatusSchema.safeParse(req.body);
+  if (!parsed.success) {
+    next(
+      ApiError.badRequest(
+        parsed.error.issues[0]?.message ?? 'Invalid status update.',
+        'VALIDATION_ERROR',
+      ),
+    );
+    return;
+  }
+
+  try {
+    const actorName = req.auth?.name;
+    const actorId = req.auth?.sub;
+    const requestedStatus = parsed.data.status;
+
+    const txResult = await prisma.$transaction(async (tx) => {
+      const existing = await tx.order.findUnique({
+        where: { id: req.params.id },
+        include: {
+          payment: true,
+          riderAssignment: true,
+        },
+      });
+      if (!existing) return null;
+
+      const nextPrismaStatus = mapAdminStatusToPrisma(requestedStatus, existing.orderType);
+      const now = new Date();
+      const shouldMarkPaid =
+        requestedStatus === 'Completed' &&
+        (existing.paymentMethod === PaymentMethodType.CASH_ON_DELIVERY ||
+          existing.paymentMethod === PaymentMethodType.CARD_ON_DELIVERY);
+
+      const orderUpdateData: Prisma.OrderUpdateInput = {
+        status: nextPrismaStatus,
+      };
+      if (requestedStatus === 'Completed' && !existing.deliveredAt) {
+        orderUpdateData.deliveredAt = now;
+      }
+      if (shouldMarkPaid) {
+        orderUpdateData.paymentStatus = PaymentStatus.PAID;
+      }
+
+      await tx.order.update({
+        where: { id: existing.id },
+        data: orderUpdateData,
+      });
+
+      if (shouldMarkPaid && existing.payment) {
+        await tx.payment.update({
+          where: { orderId: existing.id },
+          data: { status: PaymentStatus.PAID },
+        });
+      }
+
+      const changedByUserId = await resolveActorUserId(tx, actorId);
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: existing.id,
+          previousStatus: existing.status,
+          newStatus: nextPrismaStatus,
+          changedByUserId,
+          note:
+            parsed.data.note?.trim() ||
+            `Status updated to ${requestedStatus}${actorName ? ` by ${actorName}` : ''}.`,
+        },
+      });
+
+      let updatedRider: RiderWithAssignments | null = null;
+      if (
+        (requestedStatus === 'Completed' || requestedStatus === 'Cancelled') &&
+        existing.riderAssignment
+      ) {
+        const assignmentStatus =
+          requestedStatus === 'Completed'
+            ? RiderDeliveryStatus.DELIVERED
+            : RiderDeliveryStatus.IDLE;
+
+        await tx.riderAssignment.update({
+          where: { orderId: existing.id },
+          data: {
+            status: assignmentStatus,
+            ...(requestedStatus === 'Completed' && !existing.riderAssignment.deliveredAt
+              ? { deliveredAt: now }
+              : {}),
+          },
+        });
+
+        const remainingCount = await countRemainingActiveAssignments(
+          tx,
+          existing.riderAssignment.riderId,
+          existing.id,
+        );
+        if (remainingCount === 0) {
+          updatedRider = await tx.rider.update({
+            where: { id: existing.riderAssignment.riderId },
+            data: {
+              availability: RiderAvailability.AVAILABLE,
+              deliveryStatus: assignmentStatus,
+            },
+            include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+          });
+        } else {
+          updatedRider = await tx.rider.findUnique({
+            where: { id: existing.riderAssignment.riderId },
+            include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+          });
+        }
+      }
+
+      const updatedOrder = await tx.order.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: ORDER_INCLUDE,
+      });
+
+      return {
+        order: mapPrismaOrderToStoredOrder(updatedOrder),
+        rider: updatedRider ? mapPrismaRiderToStoredRider(updatedRider) : null,
+      };
+    });
+
+    if (!txResult) {
+      next(ApiError.notFound('Order not found.', 'ORDER_NOT_FOUND'));
+      return;
+    }
+
+    if (requestedStatus === 'Completed' && txResult.order.assignedRiderId && txResult.rider) {
+      emitDeliveryCompleted(txResult.order, txResult.rider);
+    } else {
+      emitOrderUpdated(txResult.order);
+      if (txResult.rider) {
+        emitRiderUpdated(txResult.rider);
+      }
+    }
+
+    res.json({ success: true, data: txResult.order });
+  } catch (err) {
+    handlePrismaOrderError(err, next);
+  }
+});
+
+adminRoutes.post('/orders/:id/assign-rider', async (req, res, next) => {
   const parsed = assignRiderSchema.safeParse(req.body);
   if (!parsed.success) {
-    next(ApiError.badRequest(parsed.error.issues[0]?.message ?? 'Invalid rider assignment.', 'VALIDATION_ERROR'));
+    next(
+      ApiError.badRequest(
+        parsed.error.issues[0]?.message ?? 'Invalid rider assignment.',
+        'VALIDATION_ERROR',
+      ),
+    );
     return;
   }
 
-  const result = assignRiderToOrder(req.params.id, parsed.data.riderId);
-  if (!result) {
-    next(ApiError.notFound('Order or rider not found.', 'NOT_FOUND'));
-    return;
+  try {
+    const actorId = req.auth?.sub;
+
+    type AssignResult =
+      | { status: 'not_found' }
+      | { status: 'conflict'; code: string; message: string }
+      | {
+          status: 'ok';
+          order: StoredOrder;
+          rider: StoredRider;
+          previousRider: StoredRider | null;
+        };
+
+    const result = await prisma.$transaction(async (tx): Promise<AssignResult> => {
+      const order = await tx.order.findUnique({
+        where: { id: req.params.id },
+        include: {
+          riderAssignment: true,
+        },
+      });
+      const rider = await tx.rider.findUnique({
+        where: { id: parsed.data.riderId },
+      });
+
+      if (!order || !rider) {
+        return { status: 'not_found' };
+      }
+
+      if (order.status === OrderStatus.DELIVERED || order.status === OrderStatus.CANCELLED) {
+        return {
+          status: 'conflict',
+          code: 'ORDER_NOT_ASSIGNABLE',
+          message: 'Cannot assign a rider to a completed or cancelled order.',
+        };
+      }
+
+      if (order.orderType === OrderType.PICKUP) {
+        return {
+          status: 'conflict',
+          code: 'ORDER_TYPE_PICKUP',
+          message: 'Cannot assign a rider to a pickup order.',
+        };
+      }
+
+      if (!rider.isActive || rider.availability === RiderAvailability.OFF_DUTY) {
+        return {
+          status: 'conflict',
+          code: 'RIDER_UNAVAILABLE',
+          message: 'Selected rider is inactive or off duty.',
+        };
+      }
+
+      if (order.riderAssignment?.riderId === rider.id) {
+        return {
+          status: 'conflict',
+          code: 'RIDER_ALREADY_ASSIGNED',
+          message: 'This rider is already assigned to the order.',
+        };
+      }
+
+      const previousRiderId = order.riderAssignment?.riderId ?? null;
+      const now = new Date();
+      let previousRider: RiderWithAssignments | null = null;
+
+      if (previousRiderId && previousRiderId !== rider.id) {
+        const remainingCount = await countRemainingActiveAssignments(
+          tx,
+          previousRiderId,
+          order.id,
+        );
+        if (remainingCount === 0) {
+          previousRider = await tx.rider.update({
+            where: { id: previousRiderId },
+            data: {
+              availability: RiderAvailability.AVAILABLE,
+              deliveryStatus: RiderDeliveryStatus.IDLE,
+            },
+            include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+          });
+        } else {
+          previousRider = await tx.rider.findUnique({
+            where: { id: previousRiderId },
+            include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+          });
+        }
+      }
+
+      if (order.riderAssignment) {
+        await tx.riderAssignment.update({
+          where: { orderId: order.id },
+          data: {
+            riderId: rider.id,
+            status: RiderDeliveryStatus.ASSIGNED,
+            assignedAt: now,
+            acceptedAt: null,
+            pickedUpAt: null,
+            deliveredAt: null,
+          },
+        });
+      } else {
+        await tx.riderAssignment.create({
+          data: {
+            orderId: order.id,
+            riderId: rider.id,
+            status: RiderDeliveryStatus.ASSIGNED,
+            assignedAt: now,
+          },
+        });
+      }
+
+      const nextStatus =
+        order.status === OrderStatus.ORDER_PLACED ? OrderStatus.CONFIRMED : order.status;
+
+      if (nextStatus !== order.status || order.riderAcceptedAt) {
+        await tx.order.update({
+          where: { id: order.id },
+          data: {
+            status: nextStatus,
+            riderAcceptedAt: null,
+          },
+        });
+      }
+
+      const changedByUserId = await resolveActorUserId(tx, actorId);
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          previousStatus: order.status,
+          newStatus: nextStatus,
+          changedByUserId,
+          note: `Delivery assigned to rider ${rider.name} (${rider.phone}).`,
+        },
+      });
+
+      await tx.rider.update({
+        where: { id: rider.id },
+        data: {
+          availability: RiderAvailability.ON_DELIVERY,
+          deliveryStatus: RiderDeliveryStatus.ASSIGNED,
+        },
+      });
+
+      const updatedOrder = await tx.order.findUniqueOrThrow({
+        where: { id: order.id },
+        include: ORDER_INCLUDE,
+      });
+      const updatedRider = await tx.rider.findUniqueOrThrow({
+        where: { id: rider.id },
+        include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+      });
+
+      return {
+        status: 'ok',
+        order: mapPrismaOrderToStoredOrder(updatedOrder),
+        rider: mapPrismaRiderToStoredRider(updatedRider),
+        previousRider: previousRider ? mapPrismaRiderToStoredRider(previousRider) : null,
+      };
+    });
+
+    if (result.status === 'not_found') {
+      next(ApiError.notFound('Order or rider not found.', 'NOT_FOUND'));
+      return;
+    }
+    if (result.status === 'conflict') {
+      next(ApiError.conflict(result.message, result.code));
+      return;
+    }
+
+    if (result.previousRider) {
+      emitRiderUpdated(result.previousRider);
+    }
+    emitOrderUpdated(result.order);
+    emitRiderUpdated(result.rider);
+
+    res.json({
+      success: true,
+      message: `Delivery assigned to ${result.rider.name}.`,
+      data: {
+        order: result.order,
+        rider: result.rider,
+      },
+    });
+  } catch (err) {
+    handlePrismaOrderError(err, next);
   }
-
-  emitOrderUpdated(result.order);
-  emitRiderUpdated(result.rider);
-
-  res.json({
-    success: true,
-    message: `Delivery assigned to ${result.rider.name}.`,
-    data: result,
-  });
 });
 
-adminRoutes.post('/orders/:id/unassign-rider', (req, res, next) => {
+adminRoutes.post('/orders/:id/unassign-rider', async (req, res, next) => {
   const parsed = unassignRiderSchema.safeParse(req.body);
   if (!parsed.success) {
     next(
@@ -125,35 +838,137 @@ adminRoutes.post('/orders/:id/unassign-rider', (req, res, next) => {
     return;
   }
 
-  const result = unassignRiderFromOrder(req.params.id, parsed.data?.note, req.auth!.name);
-  if (result.status === 'not_found') {
-    next(ApiError.notFound('Order not found.', 'ORDER_NOT_FOUND'));
-    return;
-  }
-  if (result.status === 'conflict') {
-    next(ApiError.conflict(result.message, 'ORDER_ALREADY_DISPATCHED'));
-    return;
-  }
-  if (result.status === 'not_assigned') {
+  try {
+    const actorName = req.auth?.name;
+    const actorId = req.auth?.sub;
+
+    type UnassignResult =
+      | { status: 'not_found' }
+      | { status: 'conflict'; message: string }
+      | { status: 'not_assigned'; order: StoredOrder }
+      | { status: 'ok'; order: StoredOrder; rider: StoredRider | null };
+
+    const result = await prisma.$transaction(async (tx): Promise<UnassignResult> => {
+      const existing = await tx.order.findUnique({
+        where: { id: req.params.id },
+        include: ORDER_INCLUDE,
+      });
+
+      if (!existing) {
+        return { status: 'not_found' };
+      }
+
+      const assignment = existing.riderAssignment;
+      const isPickedUpOrDelivered =
+        Boolean(existing.pickedUpAt) ||
+        Boolean(existing.deliveredAt) ||
+        Boolean(assignment?.pickedUpAt) ||
+        Boolean(assignment?.deliveredAt) ||
+        existing.status === OrderStatus.OUT_FOR_DELIVERY ||
+        existing.status === OrderStatus.DELIVERED ||
+        assignment?.status === RiderDeliveryStatus.PICKED_UP ||
+        assignment?.status === RiderDeliveryStatus.EN_ROUTE ||
+        assignment?.status === RiderDeliveryStatus.DELIVERED;
+
+      if (isPickedUpOrDelivered) {
+        return {
+          status: 'conflict',
+          message: 'Cannot unassign a rider after the order has been picked up or delivered.',
+        };
+      }
+
+      if (!assignment) {
+        return { status: 'not_assigned', order: mapPrismaOrderToStoredOrder(existing) };
+      }
+
+      const prevRiderId = assignment.riderId;
+      const prevRiderName = assignment.rider?.name ?? 'assigned rider';
+
+      await tx.riderAssignment.delete({
+        where: { orderId: existing.id },
+      });
+
+      await tx.order.update({
+        where: { id: existing.id },
+        data: {
+          riderAcceptedAt: null,
+        },
+      });
+
+      const remainingCount = await countRemainingActiveAssignments(tx, prevRiderId, existing.id);
+      let updatedPrevRider: RiderWithAssignments | null = null;
+      if (remainingCount === 0) {
+        updatedPrevRider = await tx.rider.update({
+          where: { id: prevRiderId },
+          data: {
+            availability: RiderAvailability.AVAILABLE,
+            deliveryStatus: RiderDeliveryStatus.IDLE,
+          },
+          include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+        });
+      } else {
+        updatedPrevRider = await tx.rider.findUnique({
+          where: { id: prevRiderId },
+          include: RIDER_WITH_ASSIGNMENTS_INCLUDE,
+        });
+      }
+
+      const changedByUserId = await resolveActorUserId(tx, actorId);
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: existing.id,
+          previousStatus: existing.status,
+          newStatus: existing.status,
+          changedByUserId,
+          note:
+            parsed.data?.note?.trim() ||
+            `Rider ${prevRiderName} unassigned${actorName ? ` by ${actorName}` : ''}.`,
+        },
+      });
+
+      const updatedOrder = await tx.order.findUniqueOrThrow({
+        where: { id: existing.id },
+        include: ORDER_INCLUDE,
+      });
+
+      return {
+        status: 'ok',
+        order: mapPrismaOrderToStoredOrder(updatedOrder),
+        rider: updatedPrevRider ? mapPrismaRiderToStoredRider(updatedPrevRider) : null,
+      };
+    });
+
+    if (result.status === 'not_found') {
+      next(ApiError.notFound('Order not found.', 'ORDER_NOT_FOUND'));
+      return;
+    }
+    if (result.status === 'conflict') {
+      next(ApiError.conflict(result.message, 'ORDER_ALREADY_DISPATCHED'));
+      return;
+    }
+    if (result.status === 'not_assigned') {
+      res.json({
+        success: true,
+        message: 'No rider is currently assigned to this order.',
+        data: { order: result.order, rider: null },
+      });
+      return;
+    }
+
+    if (result.rider) {
+      emitRiderUnassigned(result.order, result.rider);
+    } else {
+      emitOrderUpdated(result.order);
+    }
+
     res.json({
       success: true,
-      message: 'No rider is currently assigned to this order.',
-      data: { order: result.order, rider: null },
+      message: 'Rider unassigned from order.',
+      data: { order: result.order, rider: result.rider },
     });
-    return;
+  } catch (err) {
+    handlePrismaOrderError(err, next);
   }
-
-  if (result.rider) {
-    emitRiderUnassigned(result.order, result.rider);
-  } else {
-    emitOrderUpdated(result.order);
-  }
-
-  res.json({
-    success: true,
-    message: 'Rider unassigned from order.',
-    data: { order: result.order, rider: result.rider },
-  });
 });
 
 // ==========================================

@@ -221,3 +221,17 @@ export function emitCatalogUpdated(section: 'categories' | 'products' | 'promoti
     updatedAt: new Date().toISOString(),
   });
 }
+
+export function emitPrismaNewOrder(
+  order: unknown,
+  tracking: unknown,
+  orderNumber: string,
+): void {
+  if (!io) return;
+
+  const normalized = orderNumber.trim().toUpperCase().replace(/^#/, '');
+
+  io.to('admin').emit('order:new', order);
+
+  io.to(`order:${normalized}`).emit('order:tracking', tracking);
+}

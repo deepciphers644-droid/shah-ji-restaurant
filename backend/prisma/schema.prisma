@@ -3,8 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 // ==========================================
@@ -85,7 +86,6 @@ enum RiderDeliveryStatus {
   DELIVERED
 }
 
-
 // ==========================================
 // A. USERS & ROLES
 // ==========================================
@@ -96,16 +96,17 @@ model User {
   email        String?       @unique
   phone        String        @unique
   passwordHash String?
+  legacyData   Json?
   role         UserRole      @default(CUSTOMER)
   status       AccountStatus @default(ACTIVE)
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
 
-  addresses            CustomerAddress[]
-  orders               Order[]
-  orderStatusChanges   OrderStatusHistory[] @relation("StatusChangedByUser")
-  complaints           Complaint[]
-  riderProfile         Rider?
+  addresses          CustomerAddress[]
+  orders             Order[]
+  orderStatusChanges OrderStatusHistory[] @relation("StatusChangedByUser")
+  complaints         Complaint[]
+  riderProfile       Rider?
 
   @@index([role, status])
   @@map("users")
@@ -152,6 +153,7 @@ model RestaurantBranch {
   deliveryAvailable Boolean  @default(true)
   pickupAvailable   Boolean  @default(true)
   isActive          Boolean  @default(true)
+  legacyData        Json?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -210,18 +212,19 @@ model Area {
 }
 
 model DeliveryZone {
-  id               String   @id @default(cuid())
-  branchId         String
-  areaId           String?
-  code             String   @unique
-  name             String
-  centerLat        Decimal  @db.Decimal(9, 6)
-  centerLng        Decimal  @db.Decimal(9, 6)
-  radiusKm         Decimal  @db.Decimal(6, 2)
-  boundaryPolygon  Json?
-  isAvailable      Boolean  @default(true)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id              String   @id @default(cuid())
+  branchId        String
+  areaId          String?
+  code            String   @unique
+  name            String
+  centerLat       Decimal  @db.Decimal(9, 6)
+  centerLng       Decimal  @db.Decimal(9, 6)
+  radiusKm        Decimal  @db.Decimal(6, 2)
+  boundaryPolygon Json?
+  isAvailable     Boolean  @default(true)
+  legacyData      Json?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   branch  RestaurantBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
   area    Area?            @relation(fields: [areaId], references: [id], onDelete: SetNull)
@@ -286,6 +289,7 @@ model Category {
   imageLabel  String?
   isActive    Boolean  @default(true)
   sortOrder   Int      @default(0)
+  legacyData  Json?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -312,6 +316,7 @@ model Product {
   isAvailable        Boolean       @default(true)
   badge              ProductBadge?
   sortOrder          Int           @default(0)
+  legacyData         Json?
   createdAt          DateTime      @default(now())
   updatedAt          DateTime      @updatedAt
 
@@ -388,17 +393,17 @@ model Order {
 
   // Integer PKR totals (exact decimal tax rate)
   subtotalPkr      Int
-  deliveryFeePkr   Int      @default(0)
-  taxAmountPkr     Int      @default(0)
-  taxRate          Decimal  @default(0) @db.Decimal(5, 4)
+  deliveryFeePkr   Int       @default(0)
+  taxAmountPkr     Int       @default(0)
+  taxRate          Decimal   @default(0) @db.Decimal(5, 4)
   totalPkr         Int
   customerNotes    String?
   estimatedMinutes Int?
   riderAcceptedAt  DateTime?
   pickedUpAt       DateTime?
   deliveredAt      DateTime?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   customer        User?                @relation(fields: [customerId], references: [id], onDelete: SetNull)
   branch          RestaurantBranch     @relation(fields: [branchId], references: [id], onDelete: Restrict)
@@ -409,6 +414,7 @@ model Order {
   complaints      Complaint[]
   riderAssignment RiderAssignment?
   riderLocations  RiderLocation[]
+  legacyData      Json?
 
   @@index([customerId, createdAt])
   @@index([branchId, status, createdAt])
@@ -521,6 +527,7 @@ model Rider {
   branch      RestaurantBranch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
   assignments RiderAssignment[]
   locations   RiderLocation[]
+  legacyData  Json?
 
   @@index([availability, isActive])
   @@index([branchId])
@@ -528,18 +535,18 @@ model Rider {
 }
 
 model RiderAssignment {
-  id           String              @id @default(cuid())
-  orderId      String              @unique
-  riderId      String
-  status       RiderDeliveryStatus @default(ASSIGNED)
-  assignedAt   DateTime            @default(now())
-  acceptedAt   DateTime?
-  pickedUpAt   DateTime?
-  deliveredAt  DateTime?
-  etaMinutes   Int?
-  distanceKm   Decimal?            @db.Decimal(6, 2)
-  notes        String?
-  updatedAt    DateTime            @updatedAt
+  id          String              @id @default(cuid())
+  orderId     String              @unique
+  riderId     String
+  status      RiderDeliveryStatus @default(ASSIGNED)
+  assignedAt  DateTime            @default(now())
+  acceptedAt  DateTime?
+  pickedUpAt  DateTime?
+  deliveredAt DateTime?
+  etaMinutes  Int?
+  distanceKm  Decimal?            @db.Decimal(6, 2)
+  notes       String?
+  updatedAt   DateTime            @updatedAt
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
   rider Rider @relation(fields: [riderId], references: [id], onDelete: Cascade)
@@ -587,6 +594,7 @@ model Promotion {
   sortOrder        Int      @default(0)
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+  legacyData       Json?
 
   @@index([isActive, sortOrder])
   @@map("promotions")
@@ -602,3 +610,32 @@ model WebsiteContent {
   @@map("website_content")
 }
 
+// ==========================================
+// G. APPLICATION SETTINGS
+// ==========================================
+
+model AppSettings {
+  id             String   @id @default("default")
+  adminProfile   Json
+  restaurantInfo Json
+  notifications  Json
+  general        Json
+  account        Json
+  updatedAt      DateTime @updatedAt
+
+  @@map("app_settings")
+}
+
+// ==========================================
+// H. STORE METADATA
+// ==========================================
+
+model StoreMetadata {
+  id                String   @id @default("default")
+  version           Int
+  adminSetupClaimed Boolean
+  nextOrderSeq      Int
+  updatedAt         DateTime @updatedAt
+
+  @@map("store_metadata")
+}

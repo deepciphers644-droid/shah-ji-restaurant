@@ -9,14 +9,15 @@ import {
   Receipt,
   ShoppingBag,
   Store,
+  XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { sampleAreas } from '../data/areas';
 import { restaurantConfig } from '../data/config';
 import { useCatalog } from '../context/CatalogContext';
-import { useLocationState, useOrders } from '../hooks';
-import { fetchLiveOrderTracking, mapTrackingToOrder } from '../services/orderService';
+import { useLocationState, useOrders, useOrderStatus } from '../hooks';
+import { mapTrackingToOrder } from '../services/orderService';
 import type { Order, OrderItemSnapshot, Product } from '../types';
 import { resolveOptionSelections } from '../utils/cartTotals';
 import { formatPKR } from '../utils/formatPKR';
@@ -146,8 +147,6 @@ export function OrderConfirmedPage() {
   const { location: savedLocation } = useLocationState();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const [copied, setCopied] = useState(false);
-  const [remoteOrder, setRemoteOrder] = useState<Order | null>(null);
-  const [remoteLoading, setRemoteLoading] = useState(false);
 
   const localOrder = useMemo(() => {
     if (!orderId) return null;
@@ -156,30 +155,15 @@ export function OrderConfirmedPage() {
     return readOrderSafelyFromStorage(orderId);
   }, [findOrderById, orderId]);
 
-  useEffect(() => {
-    if (!orderId || localOrder) {
-      setRemoteOrder(null);
-      setRemoteLoading(false);
-      return;
-    }
+  const { tracking: liveTracking, isLoading: statusLoading } = useOrderStatus(orderId);
 
-    let active = true;
-    setRemoteLoading(true);
-    void fetchLiveOrderTracking(orderId)
-      .then((tracking) => {
-        if (!active) return;
-        setRemoteOrder(tracking ? mapTrackingToOrder(tracking) : null);
-      })
-      .finally(() => {
-        if (active) setRemoteLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [orderId, localOrder]);
+  const remoteOrder = useMemo(
+    () => (liveTracking ? mapTrackingToOrder(liveTracking) : null),
+    [liveTracking],
+  );
 
   const order = localOrder ?? remoteOrder;
+  const remoteLoading = !localOrder && statusLoading;
 
   const productMap = useMemo(
     () => new Map(catalogProducts.map((product) => [product.id, product])),
@@ -274,9 +258,13 @@ export function OrderConfirmedPage() {
   }
 
   const extOrder = order as ExtendedOrderFields;
-  const isPickup = order.orderType === 'pickup';
-  const statusInfo = getOrderStatusInfo(cleanRealText(order.status) ?? 'New', order.orderType);
+  const isPickup = liveTracking
+    ? liveTracking.orderType === 'Pickup'
+    : order.orderType === 'pickup';
+  const liveStatusRaw = cleanRealText(liveTracking?.status ?? order.status) ?? 'New';
+  const statusInfo = getOrderStatusInfo(liveStatusRaw, isPickup ? 'pickup' : 'delivery');
   const statusText = statusInfo.customerLabel;
+  const isStatusLoading = statusLoading && !liveTracking;
 
   // Delivery address vs Pick-up branch
   const addressRaw = (order.address ?? {}) as ExtendedAddressFields;
@@ -462,59 +450,130 @@ export function OrderConfirmedPage() {
 
         {/* B. Overlapping Horizontal Order Tracking Card */}
         <section
-          aria-label={`Order status: ${statusText}`}
+          aria-label={isStatusLoading ? 'Loading order status' : `Order status: ${statusText}`}
+          aria-busy={isStatusLoading || undefined}
           className="relative z-10 -mt-10 sm:-mt-12 mx-3 sm:mx-6 bg-[#FFFFFF] rounded-[16px] border border-[#EADFCF] shadow-[0_6px_20px_rgba(26,26,26,0.07)] px-3 py-4 sm:px-6 sm:py-5"
         >
-          <div className="relative">
-            {/* Horizontal Progress Track */}
-            <div
-              aria-hidden="true"
-              className="absolute top-[20px] sm:top-[22px] left-[12.5%] right-[12.5%] h-[2px] bg-[#EADFCF]"
-            >
-              <div
-                className="h-full bg-[#D9232D] transition-all duration-300"
-                style={{
-                  width: `${(completedIndex / (stepperSteps.length - 1)) * 100}%`,
-                }}
-              />
+          {isStatusLoading ? (
+            <div className="space-y-3 animate-pulse" role="status" aria-live="polite">
+              <div className="flex justify-center">
+                <div className="h-5 w-28 rounded-full bg-[#EADFCF]/80" />
+              </div>
+              <div className="relative">
+                <div
+                  aria-hidden="true"
+                  className="absolute top-[20px] sm:top-[22px] left-[12.5%] right-[12.5%] h-[2px] bg-[#EADFCF]"
+                />
+                <div className="relative grid grid-cols-4 gap-1 sm:gap-3">
+                  {stepperSteps.map((step) => (
+                    <div key={step.key} className="flex flex-col items-center gap-2">
+                      <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#EADFCF]/80" />
+                      <span className="h-3 w-12 sm:w-16 rounded bg-[#EADFCF]/70" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <span className="sr-only">Loading latest order status...</span>
             </div>
+          ) : (
+            <div className="space-y-3">
+              {/* Small Live Status Label */}
+              <div className="flex justify-center">
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide border ${
+                    statusInfo.isCancelled
+                      ? 'bg-danger/10 text-danger border-danger/30'
+                      : statusInfo.isDelivered
+                        ? 'bg-success/10 text-success border-success/30'
+                        : 'bg-[#D9232D]/10 text-[#D9232D] border-[#D9232D]/20'
+                  }`}
+                >
+                  {statusInfo.isCancelled ? (
+                    <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  ) : statusInfo.isDelivered ? (
+                    <Check className="w-3.5 h-3.5 stroke-[2.5] shrink-0" aria-hidden="true" />
+                  ) : null}
+                  <span>Status: {statusText}</span>
+                </span>
+              </div>
 
-            <ol className="relative grid grid-cols-4 gap-1 sm:gap-3">
-              {stepperSteps.map((step, index) => {
-                const isCompleted = index <= completedIndex;
-                const isCurrent = index === completedIndex;
-                const StepIcon = step.Icon;
-
-                return (
-                  <li
-                    key={step.key}
-                    aria-current={isCurrent ? 'step' : undefined}
-                    className="flex flex-col items-center text-center gap-2 min-w-0"
+              {statusInfo.isCancelled ? (
+                <div
+                  role="status"
+                  className="flex items-center justify-center gap-2 py-2 px-3 rounded-[12px] bg-danger/5 border border-danger/20 text-xs sm:text-sm font-medium text-danger text-center"
+                >
+                  <XCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>This order has been cancelled.</span>
+                </div>
+              ) : (
+                <div className="relative">
+                  {/* Horizontal Progress Track */}
+                  <div
+                    aria-hidden="true"
+                    className="absolute top-[20px] sm:top-[22px] left-[12.5%] right-[12.5%] h-[2px] bg-[#EADFCF]"
                   >
-                    <span
-                      className={`relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                        isCurrent
-                          ? 'bg-[#D9232D] text-[#FFFFFF] ring-[3px] ring-[#F4B400] shadow-[0_3px_10px_rgba(217,35,45,0.28)]'
-                          : isCompleted
-                            ? 'bg-[#D9232D] text-[#FFFFFF]'
-                            : 'bg-[#FFFFFF] border border-[#EADFCF] text-[#78716C]'
-                      }`}
-                    >
-                      <StepIcon className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
-                    </span>
+                    <div
+                      className="h-full bg-[#D9232D] transition-all duration-300"
+                      style={{
+                        width: `${
+                          Math.max(
+                            0,
+                            Math.min(1, completedIndex / (stepperSteps.length - 1)),
+                          ) * 100
+                        }%`,
+                      }}
+                    />
+                  </div>
 
-                    <span
-                      className={`text-[11px] sm:text-xs leading-tight break-words ${
-                        isCompleted ? 'font-bold text-[#1A1A1A]' : 'font-medium text-[#78716C]'
-                      }`}
-                    >
-                      {step.label}
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-          </div>
+                  <ol className="relative grid grid-cols-4 gap-1 sm:gap-3">
+                    {stepperSteps.map((step, index) => {
+                      const isCompleted =
+                        statusInfo.isDelivered || index < completedIndex;
+                      const isCurrent =
+                        !statusInfo.isDelivered && index === completedIndex;
+                      const StepIcon = step.Icon;
+
+                      return (
+                        <li
+                          key={step.key}
+                          aria-current={isCurrent ? 'step' : undefined}
+                          className="flex flex-col items-center text-center gap-2 min-w-0"
+                        >
+                          <span
+                            className={`relative z-10 w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                              isCurrent
+                                ? 'bg-[#D9232D] text-[#FFFFFF] ring-[3px] ring-[#F4B400] shadow-[0_3px_10px_rgba(217,35,45,0.28)]'
+                                : isCompleted
+                                  ? 'bg-[#D9232D] text-[#FFFFFF]'
+                                  : 'bg-[#FFFFFF] border border-[#EADFCF] text-[#78716C]'
+                            }`}
+                          >
+                            {isCompleted ? (
+                              <Check className="w-4 h-4 sm:w-5 sm:h-5 stroke-[2.5]" aria-hidden="true" />
+                            ) : (
+                              <StepIcon className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
+                            )}
+                          </span>
+
+                          <span
+                            className={`text-[11px] sm:text-xs leading-tight break-words ${
+                              isCompleted || isCurrent
+                                ? 'font-bold text-[#1A1A1A]'
+                                : 'font-medium text-[#78716C]'
+                            }`}
+                          >
+                            {step.label}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </div>
+              )}
+            </div>
+          )}
         </section>
 
         {/* C & D & E. Compact Delivery Info + Order Summary + Actions */}

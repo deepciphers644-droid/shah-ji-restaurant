@@ -23,14 +23,11 @@ import { LiveDeliveryMap } from '../components/map/LiveDeliveryMap';
 import { Button, Card, Input } from '../components/ui';
 import { restaurantConfig } from '../data/config';
 import { useCatalog } from '../context/CatalogContext';
-import { useOrders } from '../hooks';
-import { getSocket } from '../lib/socketClient';
+import { useOrders, useOrderStatus } from '../hooks';
 import {
-  fetchLiveOrderTracking,
   getOrders,
   mapTrackingToOrder,
   trackOrderByPhone,
-  type LiveOrderTracking,
 } from '../services/orderService';
 import type { Order } from '../types';
 import { resolveOptionSelections } from '../utils/cartTotals';
@@ -135,8 +132,14 @@ export function TrackOrderPage() {
   }>({ status: 'idle', order: null, verifiedByPhone: false });
 
   const [copiedId, setCopiedId] = useState(false);
-  const [liveTracking, setLiveTracking] = useState<LiveOrderTracking | null>(null);
   const [subscribedOrderId, setSubscribedOrderId] = useState<string | null>(routeOrderId ?? null);
+  const [skipInitialFetch, setSkipInitialFetch] = useState(false);
+
+  const {
+    tracking: liveTracking,
+    isLoading: liveStatusLoading,
+    setTracking: setLiveTracking,
+  } = useOrderStatus(subscribedOrderId, { skipInitialFetch });
 
   const productMap = useMemo(
     () => new Map(catalogProducts.map((p) => [p.id, p])),
@@ -150,87 +153,73 @@ export function TrackOrderPage() {
       : 'Track Your Order | Sha G Fast Food';
   }, [routeOrderId]);
 
-  // Hydrate order from live backend API and local fallback, and subscribe to real-time Socket.IO updates
+  // Keep subscribed order in sync with route parameter
   useEffect(() => {
     if (!routeOrderId) return;
-    let active = true;
     setOrderIdInput(routeOrderId);
+    setSkipInitialFetch(false);
     setSubscribedOrderId(routeOrderId);
+  }, [routeOrderId]);
+
+  // Hydrate lookupResult whenever live tracking updates (initial fetch, socket event, or poll fallback)
+  useEffect(() => {
+    if (!liveTracking || !subscribedOrderId) return;
+    if (!orderNumbersMatch(liveTracking.orderNumber, subscribedOrderId)) return;
+
+    setLookupResult((prev) => {
+      const mapped = mapTrackingToOrder(liveTracking);
+      if (
+        prev.verifiedByPhone &&
+        prev.order &&
+        orderNumbersMatch(prev.order.id, mapped.id) &&
+        !liveTracking.verified
+      ) {
+        return {
+          ...prev,
+          status: 'found',
+          order: {
+            ...mapped,
+            customer: prev.order.customer,
+            notes: prev.order.notes || mapped.notes,
+          },
+        };
+      }
+      return {
+        status: 'found',
+        order: mapped,
+        verifiedByPhone: Boolean(liveTracking.verified),
+      };
+    });
+  }, [liveTracking, subscribedOrderId]);
+
+  // Fall back to local browser orders if route lookup returns no backend tracking record
+  useEffect(() => {
+    if (!routeOrderId || skipInitialFetch || liveStatusLoading || liveTracking) return;
+    let active = true;
     const normalizedTarget = normalizeOrderNumber(routeOrderId);
 
-    void fetchLiveOrderTracking(routeOrderId).then((tracking) => {
+    const fromContext =
+      orders.find((o) => orderNumbersMatch(o.id, normalizedTarget)) ?? null;
+    if (fromContext) {
+      setLookupResult({ status: 'found', order: fromContext, verifiedByPhone: false });
+      return;
+    }
+
+    void getOrders().then((storedOrders) => {
       if (!active) return;
-      if (tracking) {
-        setLiveTracking(tracking);
-        setLookupResult({
-          status: 'found',
-          order: mapTrackingToOrder(tracking),
-          verifiedByPhone: false,
-        });
-        return;
+      const matched =
+        storedOrders.find((o) => orderNumbersMatch(o.id, normalizedTarget)) ?? null;
+      if (matched) {
+        setLookupResult({ status: 'found', order: matched, verifiedByPhone: false });
+      } else {
+        setLookupResult({ status: 'not-found', order: null, verifiedByPhone: false });
       }
-
-      const fromContext =
-        orders.find((o) => orderNumbersMatch(o.id, normalizedTarget)) ?? null;
-      if (fromContext) {
-        setLookupResult({ status: 'found', order: fromContext, verifiedByPhone: false });
-        return;
-      }
-
-      void getOrders().then((storedOrders) => {
-        if (!active) return;
-        const matched =
-          storedOrders.find((o) => orderNumbersMatch(o.id, normalizedTarget)) ?? null;
-        if (matched) {
-          setLookupResult({ status: 'found', order: matched, verifiedByPhone: false });
-        } else {
-          setLookupResult({ status: 'not-found', order: null, verifiedByPhone: false });
-        }
-      });
     });
 
     return () => {
       active = false;
     };
-  }, [routeOrderId, orders]);
-
-  // Real-time Socket.IO subscription for whichever order is currently being tracked
-  useEffect(() => {
-    if (!subscribedOrderId) return;
-    let active = true;
-    const normalizedTarget = normalizeOrderNumber(subscribedOrderId);
-    const socket = getSocket();
-    socket.emit('order:subscribe', normalizedTarget);
-
-    const handleTrackingUpdate = (updated: LiveOrderTracking) => {
-      if (!active) return;
-      if (orderNumbersMatch(updated.orderNumber, normalizedTarget)) {
-        setLiveTracking(updated);
-        setLookupResult((prev) => {
-          const mapped = mapTrackingToOrder(updated);
-          if (prev.verifiedByPhone && prev.order) {
-            return {
-              ...prev,
-              status: 'found',
-              order: {
-                ...mapped,
-                customer: prev.order.customer,
-                notes: prev.order.notes || mapped.notes,
-              },
-            };
-          }
-          return { status: 'found', order: mapped, verifiedByPhone: false };
-        });
-      }
-    };
-    socket.on('order:tracking', handleTrackingUpdate);
-
-    return () => {
-      active = false;
-      socket.emit('order:unsubscribe', normalizedTarget);
-      socket.off('order:tracking', handleTrackingUpdate);
-    };
-  }, [subscribedOrderId]);
+  }, [routeOrderId, skipInitialFetch, liveStatusLoading, liveTracking, orders]);
 
   useEffect(() => {
     if (!copiedId) return;
@@ -264,8 +253,9 @@ export function TrackOrderPage() {
     try {
       const serverResult = await trackOrderByPhone(trimmedId, trimmedPhone);
       if (serverResult.status === 'found') {
-        setLiveTracking(serverResult.tracking);
         const mapped = mapTrackingToOrder(serverResult.tracking);
+        setSkipInitialFetch(true);
+        setLiveTracking(serverResult.tracking);
         setSubscribedOrderId(mapped.id);
         setLookupResult({ status: 'found', order: mapped, verifiedByPhone: true });
         return;
