@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { ComplaintFallbackContact } from '../components/complaints/ComplaintFallbackContact';
 import { Button, Card, Input, Textarea } from '../components/ui';
 import { useToast } from '../hooks';
 import {
@@ -120,7 +121,11 @@ export function SubmitComplaintPage() {
       setDetails('');
       setErrors({});
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      showToast('Your complaint has been submitted successfully.', 'success');
+      if (record.storageMode === 'remote') {
+        showToast('Your complaint has been submitted.', 'success');
+      } else {
+        showToast('Demo mode: complaint was not sent to the restaurant.', 'info');
+      }
     } catch (err) {
       setSubmitError(
         err instanceof Error
@@ -190,23 +195,62 @@ export function SubmitComplaintPage() {
         <Card
           role="status"
           aria-live="polite"
-          className="p-6 sm:p-10 text-center space-y-5 border-success/35"
+          className={`p-6 sm:p-10 text-center space-y-5 ${
+            submittedRecord.storageMode === 'remote'
+              ? 'border-success/35'
+              : 'border-warning/50'
+          }`}
         >
-          <div className="w-16 h-16 rounded-full bg-success/15 text-success inline-flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-9 h-9" aria-hidden="true" />
+          <div
+            className={`w-16 h-16 rounded-full inline-flex items-center justify-center mx-auto ${
+              submittedRecord.storageMode === 'remote'
+                ? 'bg-success/15 text-success'
+                : 'bg-warning/20 text-amber-800'
+            }`}
+          >
+            {submittedRecord.storageMode === 'remote' ? (
+              <CheckCircle2 className="w-9 h-9" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="w-9 h-9" aria-hidden="true" />
+            )}
           </div>
 
           <div className="space-y-2 max-w-lg mx-auto">
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-success">
-              Complaint Reference: <span className="tabular-nums">{submittedRecord.id}</span>
-            </p>
-            <h2 className="font-display text-3xl sm:text-4xl text-ink tracking-tight leading-tight">
-              Thank You! Your Complaint Has Been Submitted Successfully.
-            </h2>
-            <p className="text-sm sm:text-base text-body leading-relaxed">
-              We have recorded your feedback for <span className="font-semibold text-ink">{submittedRecord.name}</span>. Our customer care team will review the details and follow up with you on{' '}
-              <span className="font-semibold text-ink tabular-nums">{submittedRecord.phone}</span>.
-            </p>
+            {submittedRecord.storageMode === 'remote' ? (
+              <>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-success">
+                  Reference: <span className="tabular-nums">{submittedRecord.id}</span>
+                </p>
+                <h2 className="font-display text-3xl sm:text-4xl text-ink tracking-tight leading-tight">
+                  Thank You! Your Complaint Was Received.
+                </h2>
+                <p className="text-sm sm:text-base text-body leading-relaxed">
+                  We have recorded your feedback for{' '}
+                  <span className="font-semibold text-ink">{submittedRecord.name}</span>. Our
+                  customer care team will follow up on{' '}
+                  <span className="font-semibold text-ink tabular-nums">
+                    {submittedRecord.phone}
+                  </span>
+                  .
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-amber-800">
+                  Demo Preview Only · Not Submitted
+                </p>
+                <h2 className="font-display text-3xl sm:text-4xl text-ink tracking-tight leading-tight">
+                  Your Complaint Was Not Sent
+                </h2>
+                <p className="text-sm sm:text-base text-body leading-relaxed">
+                  Online complaint submission is not connected yet, so this form did{' '}
+                  <strong className="text-ink">not</strong> submit your complaint to the
+                  restaurant team. Please contact Sha G directly by phone or WhatsApp to
+                  report an order issue.
+                </p>
+                <ComplaintFallbackContact />
+              </>
+            )}
           </div>
 
           {submittedRecord.orderId && (
@@ -244,6 +288,12 @@ export function SubmitComplaintPage() {
             <p className="text-sm text-muted">
               Fields marked with <span className="text-[#D9232D] font-semibold">*</span> are required.
             </p>
+            <div className="rounded-input border border-warning/40 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+              <span>
+                Demo form: online complaint submissions are not connected to the restaurant yet and will not be sent automatically.
+              </span>
+            </div>
           </div>
 
           <form onSubmit={handleSubmit} noValidate className="space-y-4">

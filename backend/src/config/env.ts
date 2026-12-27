@@ -1,3 +1,4 @@
+
 import 'dotenv/config';
 
 export type NodeEnvironment = 'development' | 'production' | 'test';
@@ -36,6 +37,7 @@ const nodeEnv = parseNodeEnv(process.env.NODE_ENV);
 const port = parsePort(process.env.PORT, 4000);
 const frontendUrl = (process.env.FRONTEND_URL ?? '').trim().replace(/\/+$/, '');
 const appUrl = (process.env.APP_URL ?? '').trim().replace(/\/+$/, '');
+const adminInitialPassword = process.env.ADMIN_INITIAL_PASSWORD ?? '';
 
 export const env = {
   nodeEnv,
@@ -44,6 +46,7 @@ export const env = {
   port,
   frontendUrl,
   appUrl,
+  adminInitialPassword,
   allowedOrigins: parseOriginList([
     frontendUrl,
     appUrl,
