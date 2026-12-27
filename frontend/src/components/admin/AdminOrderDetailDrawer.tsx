@@ -243,18 +243,72 @@ export function AdminOrderDetailDrawer({
               </span>
             </div>
 
-            {order.customerInstructions && (
-              <div className="flex items-start gap-2.5 pt-2 border-t border-border/80 text-body">
-                <MessageSquare
-                  className="w-4 h-4 text-warning shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-xs font-bold text-ink">Customer Instructions</p>
-                  <p className="text-xs text-body mt-0.5">{order.customerInstructions}</p>
-                </div>
+            <div className="flex items-start gap-2.5 pt-2 border-t border-border/80 text-body">
+              <MessageSquare
+                className="w-4 h-4 text-warning shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="text-xs font-bold text-ink">Special Instructions</p>
+                <p className="text-xs text-body mt-0.5">
+                  {order.customerInstructions?.trim() ||
+                    'No special instructions provided.'}
+                </p>
               </div>
-            )}
+            </div>
+
+            {(() => {
+              const liveOrd = order as AdminManagedOrder & {
+                pickupLat?: number;
+                pickupLng?: number;
+                deliveryLat?: number;
+                deliveryLng?: number;
+              };
+              const hasDeliveryCoords =
+                typeof liveOrd.deliveryLat === 'number' &&
+                Number.isFinite(liveOrd.deliveryLat) &&
+                typeof liveOrd.deliveryLng === 'number' &&
+                Number.isFinite(liveOrd.deliveryLng);
+              const hasPickupCoords =
+                typeof liveOrd.pickupLat === 'number' &&
+                Number.isFinite(liveOrd.pickupLat) &&
+                typeof liveOrd.pickupLng === 'number' &&
+                Number.isFinite(liveOrd.pickupLng);
+
+              if (order.orderType === 'Delivery' && hasDeliveryCoords) {
+                return null;
+              }
+              if (order.orderType === 'Pickup' && hasPickupCoords) {
+                return (
+                  <div className="pt-2">
+                    <AdminMapPreview
+                      title="Pickup Branch Pin"
+                      subtitle={order.branchName ?? 'Standard counter pickup'}
+                      primaryLabel={order.branchName ?? 'Pickup Branch'}
+                      lat={liveOrd.pickupLat as number}
+                      lng={liveOrd.pickupLng as number}
+                      badgeText="Location Pin"
+                      footnote="Branch pickup location coordinates."
+                    />
+                  </div>
+                );
+              }
+
+              const textAddress =
+                order.orderType === 'Delivery'
+                  ? order.deliveryAddress?.trim() || 'No delivery address provided.'
+                  : order.branchName?.trim() || 'Standard counter pickup';
+
+              return (
+                <div className="mt-2 rounded-input border border-dashed border-border bg-cream/60 px-3.5 py-3 flex items-start gap-2.5 text-xs">
+                  <MapPin className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-bold text-ink">Map location not provided</p>
+                    <p className="text-body break-words">{textAddress}</p>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Rider Assignment (Delivery Orders) */}
@@ -416,19 +470,22 @@ export function AdminOrderDetailDrawer({
               <CreditCard className="w-4 h-4 text-primary shrink-0" aria-hidden="true" />
               <div>
                 <p className="text-xs text-muted">Payment Method</p>
-                <p className="font-bold text-ink">{order.paymentMethod}</p>
+                <p className="font-bold text-ink">
+                  {order.orderType === 'Pickup' &&
+                  order.paymentMethod === 'Cash on Delivery'
+                    ? 'Cash on Pickup'
+                    : order.paymentMethod}
+                </p>
               </div>
             </div>
             <span
               className={`px-3 py-1 rounded-pill text-xs font-bold border ${
                 order.paymentStatus === 'Paid'
                   ? 'bg-emerald-50 text-success border-success/30'
-                  : order.paymentStatus === 'Refunded'
-                    ? 'bg-red-50 text-danger border-danger/25'
-                    : 'bg-amber-50 text-amber-800 border-warning/40'
+                  : 'bg-amber-50 text-amber-800 border-warning/40'
               }`}
             >
-              {order.paymentStatus}
+              {order.paymentStatus === 'Paid' ? 'Paid' : 'Unpaid'}
             </span>
           </div>
 
